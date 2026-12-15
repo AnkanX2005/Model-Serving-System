@@ -1,0 +1,27 @@
+groups:
+  - name: model-serving
+    rules:
+      - alert: HighPredictLatencyP95
+        expr: histogram_quantile(0.95, sum(rate(http_request_duration_seconds_bucket{path="/predict"}[1m])) by (le)) > 0.2
+        for: 2m
+        annotations: {summary: "p95 /predict latency above 200 ms for 2 minutes"}
+
+      - alert: HighErrorRate
+        expr: sum(rate(http_requests_total{status=~"5.."}[1m])) / sum(rate(http_requests_total[1m])) > 0.02
+        for: 2m
+        annotations: {summary: "more than 2% of requests are failing with 5xx"}
+
+      - alert: InputDriftDetected
+        expr: max(feature_drift_psi) > 0.25
+        for: 5m
+        annotations: {summary: "at least one feature has PSI > 0.25 (significant input drift)"}
+
+      - alert: ShadowModelDisagrees
+        expr: sum(rate(shadow_disagreements_total[5m])) / sum(rate(shadow_predictions_total[5m])) > 0.05
+        for: 5m
+        annotations: {summary: "candidate model disagrees with production on >5% of traffic"}
+
+      - alert: ReplicaDown
+        expr: up{job="model-serving"} == 0
+        for: 1m
+        annotations: {summary: "a serving replica is not answering scrapes"}

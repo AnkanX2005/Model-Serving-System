@@ -1,0 +1,16 @@
+# OPTIONAL: autoscale on p95 LATENCY instead of CPU.  Requires KEDA to be installed
+# (https://keda.sh) and Prometheus reachable at the address below.
+# Use this INSTEAD of hpa.yaml, not together with it.
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata: {name: model-serving-latency}
+spec:
+  scaleTargetRef: {name: model-serving-stable}
+  minReplicaCount: 3
+  maxReplicaCount: 20
+  triggers:
+    - type: prometheus
+      metadata:
+        serverAddress: http://prometheus.monitoring.svc:9090
+        query: histogram_quantile(0.95, sum(rate(http_request_duration_seconds_bucket{path="/predict"}[1m])) by (le))
+        threshold: "0.15"        # scale out when p95 exceeds 150 ms

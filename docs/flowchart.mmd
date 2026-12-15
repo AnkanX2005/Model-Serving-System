@@ -1,0 +1,53 @@
+flowchart TD
+    subgraph OFFLINE["OFFLINE: build time (scripts/)"]
+        T1[train_model.py<br/>train sklearn model] --> A1[(model.joblib)]
+        T1 --> A2[(metadata.json)]
+        T1 --> A3[(reference_features.npy)]
+        A1 --> E1[export_onnx.py<br/>convert + parity check] --> A4[(model.onnx)]
+        A4 --> Q1[quantize_onnx.py<br/>optional int8] --> A5[(model_int8.onnx)]
+    end
+
+    subgraph STARTUP["STARTUP: once per container (lifespan)"]
+        S1[Settings.from_env] --> S2[load metadata + reference]
+        S2 --> S3[load predictor ONCE<br/>sklearn / onnx / onnx_int8]
+        S3 --> S4[warm-up predictions]
+        S4 --> S5[start DriftMonitor, ShadowRunner, MicroBatcher]
+        S5 --> S6{{ready = True}}
+    end
+    A1 & A2 & A3 & A4 & A5 -.-> S2
+
+    subgraph REQUEST["PER REQUEST: POST /predict"]
+        C[Client / Locust] --> LB[nginx load balancer<br/>stable x2 + canary]
+        LB --> MW[middleware: start timer, in-flight +1]
+        MW --> V1{Pydantic valid?<br/>finite floats, no extra keys}
+        V1 -- no --> R422[HTTP 422]
+        V1 -- yes --> V2{feature count = n_features?}
+        V2 -- no --> R422
+        V2 -- yes --> D1[DriftMonitor.observe<br/>append row to window]
+        D1 --> Q{batching on?}
+        Q -- yes --> QU[asyncio.Queue]
+        QU -- full --> R503[HTTP 503 + Retry-After]
+        QU --> COL[collector: wait until batch full<br/>OR max_wait_ms]
+        COL --> BATCH[np.stack rows into one matrix]
+        Q -- no --> DIRECT[single-row matrix]
+        BATCH --> POOL[worker thread pool]
+        DIRECT --> POOL
+        POOL --> PRED[predictor.predict<br/>labels + probabilities]
+        PRED --> SPLIT[split results, resolve each Future]
+        PRED -.copy of batch.-> SH[ShadowRunner<br/>candidate model, compare only]
+        SPLIT --> FMT[format JSON + model_version + latency_ms]
+        FMT --> MW2[middleware: record count + latency histogram]
+        MW2 --> RESP[HTTP 200]
+    end
+    S6 --> C
+
+    subgraph MONITOR["MONITORING (background)"]
+        DL[drift loop every N s] --> EV[PSI + KS per feature<br/>live window vs reference]
+        EV --> G[Prometheus gauges]
+        MET[GET /metrics] --> PROM[(Prometheus)]
+        G --> MET
+        SH --> MET
+        MW2 --> MET
+        PROM --> AL[alerts: p95, errors, drift, shadow]
+    end
+    D1 -.window.-> EV

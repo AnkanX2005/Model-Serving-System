@@ -1,0 +1,52 @@
+# Stable + canary Deployments behind ONE Service.
+# The Service spreads traffic across every Pod with label app=model-serving, so the
+# canary's share is roughly canary_pods / total_pods  (here 1 / 10 = ~10%).
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: model-serving-stable}
+spec:
+  replicas: 9
+  selector: {matchLabels: {app: model-serving, track: stable}}
+  template:
+    metadata:
+      labels: {app: model-serving, track: stable}
+      annotations: {prometheus.io/scrape: "true", prometheus.io/port: "8000", prometheus.io/path: /metrics}
+    spec:
+      containers:
+        - name: api
+          image: model-serving:1.0.0           # build and push this image first
+          ports: [{containerPort: 8000}]
+          env:
+            - {name: MODEL_BACKEND, value: sklearn}
+          resources:
+            requests: {cpu: 500m, memory: 512Mi}
+            limits:   {cpu: "1",  memory: 1Gi}
+          readinessProbe:                       # no traffic until the model is loaded
+            httpGet: {path: /health/ready, port: 8000}
+            periodSeconds: 5
+          livenessProbe:                        # restart the Pod if the process hangs
+            httpGet: {path: /health/live, port: 8000}
+            periodSeconds: 10
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: model-serving-canary}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: model-serving, track: canary}}
+  template:
+    metadata:
+      labels: {app: model-serving, track: canary}
+      annotations: {prometheus.io/scrape: "true", prometheus.io/port: "8000", prometheus.io/path: /metrics}
+    spec:
+      containers:
+        - name: api
+          image: model-serving:1.1.0-rc1       # the candidate version
+          ports: [{containerPort: 8000}]
+          env:
+            - {name: MODEL_BACKEND, value: onnx}
+          resources:
+            requests: {cpu: 500m, memory: 512Mi}
+            limits:   {cpu: "1",  memory: 1Gi}
+          readinessProbe: {httpGet: {path: /health/ready, port: 8000}, periodSeconds: 5}
+          livenessProbe:  {httpGet: {path: /health/live,  port: 8000}, periodSeconds: 10}

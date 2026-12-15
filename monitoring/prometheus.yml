@@ -1,0 +1,10 @@
+global:
+  scrape_interval: 5s          # how often Prometheus calls GET /metrics
+  evaluation_interval: 5s      # how often alert rules are checked
+
+rule_files: ["/etc/prometheus/alerts.yml"]
+
+scrape_configs:
+  - job_name: model-serving
+    static_configs:
+      - targets: ["api-stable-1:8000", "api-stable-2:8000", "api-canary:8000"]

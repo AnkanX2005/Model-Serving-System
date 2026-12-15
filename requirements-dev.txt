@@ -1,0 +1,7 @@
+# ---- Development / training / testing dependencies ----
+-r requirements.txt
+skl2onnx>=1.16
+onnx>=1.15
+locust>=2.24
+pytest>=8.0
+httpx>=0.27
